@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent } from 'react'
 import { GAME_STATUSES, GAME_TAG_GROUPS, PLATFORM_OPTIONS } from '@shared/types'
-import type { FileSelection, Game, GameStatus } from '@shared/types'
+import type { FileSelection, Game, GameStatus, RunningProcess } from '@shared/types'
 import { coverSrc, todayString } from '../lib/format'
 import FileDialog from './FileDialog'
 
@@ -19,6 +19,13 @@ function splitTags(value: string): string[] {
     .filter(Boolean)
 }
 
+/** 与主进程保持一致：小写并补全 .exe */
+function normalizeProcessName(value: string): string {
+  const raw = value.trim().toLowerCase()
+  if (!raw) return ''
+  return raw.endsWith('.exe') ? raw : `${raw}.exe`
+}
+
 export default function GameForm({ initial, onCancel, onSubmit, onDelete }: GameFormProps) {
   const [name, setName] = useState(initial?.name ?? '')
   const [platform, setPlatform] = useState(initial?.platform ?? '')
@@ -27,13 +34,19 @@ export default function GameForm({ initial, onCancel, onSubmit, onDelete }: Game
   const [status, setStatus] = useState<GameStatus>(initial?.status ?? '已通关')
   const [startDate, setStartDate] = useState(initial?.startDate || todayString())
   const [endDate, setEndDate] = useState(initial?.endDate ?? '')
-  const [hours, setHours] = useState(initial ? String(initial.hours || '') : '')
+  const [hours, setHours] = useState(initial ? String(Math.round(initial.hours * 100) / 100) : '')
   const [rating, setRating] = useState(initial?.rating ?? 0)
   const [tagsText, setTagsText] = useState(initial?.tags.join('，') ?? '')
   const [tagQuery, setTagQuery] = useState('')
   const [note, setNote] = useState(initial?.note ?? '')
   const [cover, setCover] = useState(initial?.cover ?? '')
   const [coverPickerOpen, setCoverPickerOpen] = useState(false)
+  const [processNames, setProcessNames] = useState<string[]>(initial?.processNames ?? [])
+  const [processInput, setProcessInput] = useState('')
+  const [processPickerOpen, setProcessPickerOpen] = useState(false)
+  const [processQuery, setProcessQuery] = useState('')
+  const [runningProcesses, setRunningProcesses] = useState<RunningProcess[]>([])
+  const [scanning, setScanning] = useState(false)
   const [error, setError] = useState('')
   const nameRef = useRef<HTMLInputElement>(null)
   const platformRef = useRef<HTMLDivElement>(null)
@@ -69,6 +82,12 @@ export default function GameForm({ initial, onCancel, onSubmit, onDelete }: Game
       tags: group.tags.filter((tag) => !query || tag.toLowerCase().includes(query))
     })).filter((group) => group.tags.length > 0)
   }, [tagQuery])
+  const visibleProcesses = useMemo(() => {
+    const query = processQuery.trim().toLowerCase()
+    return runningProcesses.filter(
+      (item) => !query || item.name.includes(query) || item.description.toLowerCase().includes(query)
+    )
+  }, [processQuery, runningProcesses])
   const platformChoices = useMemo(() => {
     const query = platformQuery.trim().toLowerCase()
     const options = platform && !PLATFORM_OPTIONS.includes(platform)
@@ -106,6 +125,31 @@ export default function GameForm({ initial, onCancel, onSubmit, onDelete }: Game
     setCoverPickerOpen(false)
   }
 
+  const addProcess = () => {
+    const normalized = normalizeProcessName(processInput)
+    if (!normalized) return
+    setProcessNames((current) => (current.includes(normalized) ? current : [...current, normalized]))
+    setProcessInput('')
+  }
+
+  const toggleProcess = (name: string) => {
+    setProcessNames((current) =>
+      current.includes(name) ? current.filter((item) => item !== name) : [...current, name]
+    )
+  }
+
+  const scanProcesses = async () => {
+    setProcessPickerOpen(true)
+    setScanning(true)
+    try {
+      setRunningProcesses(await window.api.listRunningProcesses())
+    } catch {
+      setRunningProcesses([])
+    } finally {
+      setScanning(false)
+    }
+  }
+
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
     if (!name.trim()) {
@@ -127,9 +171,11 @@ export default function GameForm({ initial, onCancel, onSubmit, onDelete }: Game
       rating,
       startDate,
       endDate: endDate && endDate >= startDate ? endDate : '',
-      hours: Math.max(0, Math.round((Number(hours) || 0) * 10) / 10),
+      hours: Math.max(0, Math.round((Number(hours) || 0) * 100) / 100),
       cover,
       note: note.trim(),
+      processNames,
+      playLog: initial?.playLog ?? [],
       createdAt: initial?.createdAt ?? now,
       updatedAt: now
     })
@@ -411,6 +457,78 @@ export default function GameForm({ initial, onCancel, onSubmit, onDelete }: Game
                 ) : null}
               </div>
               <p className="hint">点击标签即可选择或取消；支持搜索预设和添加自己的标签</p>
+            </div>
+
+            <div className="field">
+              <span className="field-label">
+                自动计时
+                <span className="field-meta">{processNames.length > 0 ? `已绑定 ${processNames.length} 个进程` : '未绑定'}</span>
+              </span>
+              {processNames.length > 0 ? (
+                <div className="tag-list selected-tags">
+                  {processNames.map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      className="tag selected-tag"
+                      onClick={() => toggleProcess(name)}
+                      title={`移除 ${name}`}
+                    >
+                      {name}<span aria-hidden="true">×</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <div className="process-add">
+                <input
+                  className="input"
+                  value={processInput}
+                  onChange={(event) => setProcessInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter') return
+                    event.preventDefault()
+                    addProcess()
+                  }}
+                  placeholder="输入 exe 名，例如 eldenring.exe"
+                />
+                <button type="button" className="btn btn-sm" onClick={addProcess} disabled={!processInput.trim()}>
+                  添加
+                </button>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => void scanProcesses()} disabled={scanning}>
+                  {scanning ? '扫描中…' : '扫描运行中程序'}
+                </button>
+              </div>
+              {processPickerOpen ? (
+                <div className="process-picker">
+                  <input
+                    className="input"
+                    value={processQuery}
+                    onChange={(event) => setProcessQuery(event.target.value)}
+                    placeholder="搜索进程名或中文名"
+                  />
+                  <div className="process-list">
+                    {visibleProcesses.map((item) => (
+                      <button
+                        key={item.name}
+                        type="button"
+                        className={processNames.includes(item.name) ? 'process-item active' : 'process-item'}
+                        onClick={() => toggleProcess(item.name)}
+                      >
+                        <span className="process-name">{item.name}</span>
+                        {item.description ? <span className="process-desc">{item.description}</span> : null}
+                        {processNames.includes(item.name) ? <span className="tag-check">✓</span> : null}
+                      </button>
+                    ))}
+                    {visibleProcesses.length === 0 ? (
+                      <div className="process-empty">{scanning ? '正在读取进程列表…' : '没有匹配的进程'}</div>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+              <p className="hint">
+                列表按 exe 去重，同一程序开多个窗口只显示一条；右侧灰色文字是文件描述，任务管理器里的中文名通常对应它。
+                绑定后还需到「设置」页打开自动计时，才会开始累计时长。
+              </p>
             </div>
 
             <label className="field">

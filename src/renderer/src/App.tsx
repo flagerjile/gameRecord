@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { Game } from '@shared/types'
+import type { AppSettings, Game, TrackerState } from '@shared/types'
 import Sidebar from './components/Sidebar'
 import GameForm from './components/GameForm'
 import ConfirmDialog from './components/ConfirmDialog'
@@ -17,6 +17,13 @@ const VIEW_TITLES: Record<ViewKey, { title: string; subtitle: string }> = {
 
 export default function App() {
   const [games, setGames] = useState<Game[]>([])
+  const [settings, setSettings] = useState<AppSettings>({ autoTrack: false })
+  const [tracker, setTracker] = useState<TrackerState>({
+    enabled: false,
+    lastScan: '',
+    activeGameIds: [],
+    todayMinutes: {}
+  })
   const [loaded, setLoaded] = useState(false)
   const [view, setView] = useState<ViewKey>('library')
   const [formOpen, setFormOpen] = useState(false)
@@ -28,8 +35,22 @@ export default function App() {
   useEffect(() => {
     window.api.loadData().then((data) => {
       setGames(data.games)
+      setSettings(data.settings)
       setLoaded(true)
     })
+    window.api.getTrackerState().then(setTracker)
+    // 主进程每分钟落盘一次计时结果，收到通知后重新读，避免界面用过期的数据覆盖
+    const offState = window.api.onTrackerState(setTracker)
+    const offData = window.api.onTrackerDataChanged(() => {
+      window.api.loadData().then((data) => {
+        setGames(data.games)
+        setSettings(data.settings)
+      })
+    })
+    return () => {
+      offState()
+      offData()
+    }
   }, [])
 
   const showToast = useCallback((message: string) => {
@@ -40,8 +61,22 @@ export default function App() {
   const commit = useCallback(
     async (next: Game[], message: string) => {
       setGames(next)
-      await window.api.saveData({ version: 1, games: next })
+      await window.api.saveData({ version: 1, games: next, settings })
       showToast(message)
+    },
+    [settings, showToast]
+  )
+
+  const handleAutoTrackChange = useCallback(
+    async (enabled: boolean) => {
+      try {
+        const next = await window.api.setAutoTrack(enabled)
+        setTracker(next)
+        setSettings((current) => ({ ...current, autoTrack: enabled }))
+        showToast(enabled ? '自动计时已开启' : '自动计时已关闭')
+      } catch {
+        showToast('切换自动计时失败')
+      }
     },
     [showToast]
   )
@@ -97,6 +132,7 @@ export default function App() {
   const handleImport = useCallback(
     async (imported: Game[]) => {
       setGames(imported)
+      window.api.getTrackerState().then(setTracker)
       showToast(`已导入 ${imported.length} 条记录`)
     },
     [showToast]
@@ -137,11 +173,17 @@ export default function App() {
           {!loaded ? (
             <div className="empty-state">正在读取数据…</div>
           ) : view === 'library' ? (
-            <LibraryView games={games} onEdit={openEdit} onDelete={requestDelete} onCreate={openCreate} />
+            <LibraryView
+              games={games}
+              tracker={tracker}
+              onEdit={openEdit}
+              onDelete={requestDelete}
+              onCreate={openCreate}
+            />
           ) : view === 'stats' ? (
             <StatsView games={games} />
           ) : (
-            <SettingsView games={games} onImport={handleImport} onToast={showToast} />
+            <SettingsView games={games} tracker={tracker} onAutoTrackChange={handleAutoTrackChange} onImport={handleImport} onToast={showToast} />
           )}
         </div>
       </main>

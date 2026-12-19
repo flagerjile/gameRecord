@@ -1,8 +1,18 @@
 import { app, BrowserWindow, ipcMain, net, protocol, shell } from 'electron'
+import { execFile } from 'node:child_process'
 import { existsSync, promises as fs } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { AppData, DirectoryListing, FileKind, Game } from '../shared/types'
+import type {
+  AppData,
+  AppSettings,
+  DirectoryListing,
+  FileKind,
+  Game,
+  PlayLogEntry,
+  RunningProcess,
+  TrackerState
+} from '../shared/types'
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'])
 
@@ -10,9 +20,14 @@ const DATA_FILE = 'data.json'
 const COVERS_DIR = 'covers'
 const BACKUP_DIR = 'backups'
 const MAX_BACKUPS = 30
+/** 自动计时扫描间隔：每分钟记一分钟 */
+const TRACK_INTERVAL_MS = 60_000
 
 let dataDir = ''
 let mainWindow: BrowserWindow | null = null
+let trackerTimer: NodeJS.Timeout | null = null
+let trackerScanning = false
+let trackerState: TrackerState = { enabled: false, lastScan: '', activeGameIds: [], todayMinutes: {} }
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -21,7 +36,7 @@ protocol.registerSchemesAsPrivileged([
   }
 ])
 
-const emptyData = (): AppData => ({ version: 1, games: [] })
+const emptyData = (): AppData => ({ version: 1, games: [], settings: { autoTrack: false } })
 
 function str(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback
@@ -32,11 +47,36 @@ function num(value: unknown, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback
 }
 
+/** 进程名统一成小写并补全 .exe，方便和 tasklist 结果比较 */
+function normalizeProcessName(value: unknown): string {
+  const raw = str(value).trim().toLowerCase()
+  if (!raw) return ''
+  return raw.endsWith('.exe') ? raw : `${raw}.exe`
+}
+
+function sanitizePlayLog(raw: unknown): PlayLogEntry[] {
+  if (!Array.isArray(raw)) return []
+  const byDate = new Map<string, number>()
+  raw.forEach((item) => {
+    const entry = (item ?? {}) as Partial<PlayLogEntry>
+    const date = str(entry.date)
+    const minutes = Math.max(0, Math.round(num(entry.minutes)))
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || minutes <= 0) return
+    byDate.set(date, (byDate.get(date) ?? 0) + minutes)
+  })
+  return Array.from(byDate.entries())
+    .map(([date, minutes]) => ({ date, minutes }))
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
 function sanitizeGame(raw: Partial<Game>): Game | null {
   const id = str(raw.id)
   const name = str(raw.name).trim()
   if (!id || !name) return null
   const tags = Array.isArray(raw.tags) ? raw.tags.filter((t) => typeof t === 'string' && t.trim()).map((t) => t.trim()) : []
+  const processNames = Array.isArray(raw.processNames)
+    ? Array.from(new Set(raw.processNames.map(normalizeProcessName).filter(Boolean)))
+    : []
   return {
     id,
     name,
@@ -49,18 +89,24 @@ function sanitizeGame(raw: Partial<Game>): Game | null {
     hours: Math.max(0, num(raw.hours)),
     cover: str(raw.cover),
     note: str(raw.note),
+    processNames,
+    playLog: sanitizePlayLog(raw.playLog),
     createdAt: str(raw.createdAt, new Date().toISOString()),
     updatedAt: str(raw.updatedAt, new Date().toISOString())
   }
 }
 
 function normalize(raw: unknown): AppData {
-  const source = raw as { games?: unknown }
+  const source = raw as { games?: unknown; settings?: Partial<AppSettings> }
   const games = Array.isArray(source?.games) ? source.games : []
   const parsed = games
     .map((item) => sanitizeGame((item ?? {}) as Partial<Game>))
     .filter((item): item is Game => item !== null)
-  return { version: 1, games: parsed }
+  return {
+    version: 1,
+    games: parsed,
+    settings: { autoTrack: source?.settings?.autoTrack === true }
+  }
 }
 
 function dataPath(): string {
@@ -99,6 +145,135 @@ async function writeData(raw: unknown): Promise<AppData> {
   // rename 在 Windows 上为原子替换，避免写入中断导致数据文件残缺
   await fs.rename(tmp, dataPath())
   return data
+}
+
+/** 本地日期键，YYYY-MM-DD */
+function todayKey(): string {
+  const now = new Date()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${now.getFullYear()}-${month}-${day}`
+}
+
+/** 读取当前进程列表：用 PowerShell 取，强制 UTF-8 输出，并带上文件描述（通常是中文显示名） */
+function scanRunningProcesses(): Promise<RunningProcess[]> {
+  if (process.platform !== 'win32') return Promise.resolve([])
+  const script =
+    '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-Process | ForEach-Object { $_.ProcessName + "`t" + $_.Description }'
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout) => {
+        if (error) {
+          resolve([])
+          return
+        }
+        // 同一个 exe 可能有多个实例，按进程名合并，描述取第一个非空值
+        const table = new Map<string, string>()
+        for (const line of stdout.split(/\r?\n/)) {
+          const tab = line.indexOf('\t')
+          const name = normalizeProcessName(tab >= 0 ? line.slice(0, tab) : line)
+          if (!name) continue
+          const description = tab >= 0 ? line.slice(tab + 1).trim() : ''
+          const current = table.get(name)
+          if (current === undefined || (!current && description)) table.set(name, description)
+        }
+        resolve(
+          Array.from(table.entries())
+            .map(([name, description]) => ({ name, description }))
+            .sort((a, b) => a.name.localeCompare(b.name))
+        )
+      }
+    )
+  })
+}
+
+function todayMinutesOf(data: AppData): Record<string, number> {
+  const today = todayKey()
+  const map: Record<string, number> = {}
+  for (const game of data.games) {
+    const entry = game.playLog.find((item) => item.date === today)
+    if (entry && entry.minutes > 0) map[game.id] = entry.minutes
+  }
+  return map
+}
+
+function activeGameIdsOf(data: AppData, running: string[]): string[] {
+  return data.games
+    .filter((game) => game.processNames.length > 0 && game.processNames.some((name) => running.includes(name)))
+    .map((game) => game.id)
+}
+
+function publishTrackerState(data: AppData, running: string[], lastScan: string): void {
+  trackerState = {
+    enabled: data.settings.autoTrack,
+    lastScan,
+    activeGameIds: activeGameIdsOf(data, running),
+    todayMinutes: todayMinutesOf(data)
+  }
+  mainWindow?.webContents.send('tracker:state', trackerState)
+}
+
+async function trackerTick(): Promise<void> {
+  if (trackerScanning) return
+  trackerScanning = true
+  try {
+    const running = (await scanRunningProcesses()).map((item) => item.name)
+    const lastScan = new Date().toISOString()
+    const data = await readData()
+    // 开关关闭时也广播状态，界面仍能看到「正在游玩」，只是不累加时长
+    if (!data.settings.autoTrack) {
+      publishTrackerState(data, running, lastScan)
+      return
+    }
+    const today = todayKey()
+    let changed = false
+    for (const game of data.games) {
+      if (game.processNames.length === 0) continue
+      if (!game.processNames.some((name) => running.includes(name))) continue
+      const entry = game.playLog.find((item) => item.date === today)
+      if (entry) entry.minutes += 1
+      else game.playLog.push({ date: today, minutes: 1 })
+      // 同步计入累计时长，卡片与统计口径保持一致
+      game.hours += 1 / 60
+      changed = true
+    }
+    if (changed) {
+      await writeData(data)
+      mainWindow?.webContents.send('tracker:dataChanged')
+    }
+    publishTrackerState(data, running, lastScan)
+  } finally {
+    trackerScanning = false
+  }
+}
+
+function startTracker(): void {
+  if (trackerTimer) return
+  trackerTimer = setInterval(() => {
+    void trackerTick()
+  }, TRACK_INTERVAL_MS)
+}
+
+/** 渲染进程保存时会带上一份可能过期的快照，这里按日期取较大值，避免覆盖掉主进程刚记的时间 */
+async function mergeWithDisk(payload: unknown): Promise<AppData> {
+  const incoming = normalize(payload)
+  const current = await readData()
+  const byId = new Map(current.games.map((game) => [game.id, game]))
+  for (const game of incoming.games) {
+    const previous = byId.get(game.id)
+    if (!previous) continue
+    for (const entry of previous.playLog) {
+      const mine = game.playLog.find((item) => item.date === entry.date)
+      if (!mine) game.playLog.push({ ...entry })
+      else mine.minutes = Math.max(mine.minutes, entry.minutes)
+    }
+  }
+  // 自动计时开关只由主进程维护，避免界面用旧快照把它关掉
+  incoming.settings = { ...incoming.settings, autoTrack: current.settings.autoTrack }
+  return incoming
 }
 
 async function dailyBackup(): Promise<void> {
@@ -239,7 +414,8 @@ function registerIpc(): void {
   ipcMain.handle('data:load', async () => readData())
 
   ipcMain.handle('data:save', async (_event, payload: unknown) => {
-    const saved = await writeData(payload)
+    const saved = await writeData(await mergeWithDisk(payload))
+    trackerState = { ...trackerState, enabled: saved.settings.autoTrack, todayMinutes: todayMinutesOf(saved) }
     return saved
   })
 
@@ -273,6 +449,22 @@ function registerIpc(): void {
     await ensureDirs()
     await shell.openPath(dataDir)
     return true
+  })
+
+  ipcMain.handle('tracker:state', () => trackerState)
+
+  ipcMain.handle('tracker:processes', async () => scanRunningProcesses())
+
+  ipcMain.handle('tracker:setEnabled', async (_event, value: unknown) => {
+    const enabled = Boolean(value)
+    const data = await readData()
+    data.settings = { ...data.settings, autoTrack: enabled }
+    await writeData(data)
+    // 无论开关状态都保留轮询，这样「正在游玩」始终准确；只有开启时才累加时长
+    startTracker()
+    // 立刻扫一次，切换后界面马上有反馈
+    await trackerTick()
+    return trackerState
   })
 
   ipcMain.handle('cover:pick', async (_event, sourcePath: unknown) => {
@@ -328,9 +520,20 @@ app.whenReady().then(async () => {
   dataDir = path.join(app.getPath('appData'), 'game-record')
   await ensureDirs()
   await dailyBackup()
+  const initial = await readData()
+  trackerState = {
+    enabled: initial.settings.autoTrack,
+    lastScan: '',
+    activeGameIds: [],
+    todayMinutes: todayMinutesOf(initial)
+  }
   registerMediaProtocol()
   registerIpc()
   createWindow()
+
+  // 启动后始终轮询进程，开关只决定是否累加时长
+  startTracker()
+  void trackerTick()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

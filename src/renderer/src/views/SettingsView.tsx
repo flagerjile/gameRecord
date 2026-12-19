@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
-import type { FileSelection, Game } from '@shared/types'
+import type { FileSelection, Game, TrackerState } from '@shared/types'
 import ConfirmDialog from '../components/ConfirmDialog'
 import FileDialog from '../components/FileDialog'
+import { formatMinutes } from '../lib/format'
 
 interface SettingsViewProps {
   games: Game[]
+  tracker: TrackerState
+  onAutoTrackChange: (enabled: boolean) => void
   onImport: (games: Game[]) => Promise<void>
   onToast: (message: string) => void
 }
@@ -16,7 +19,7 @@ function exportFileName(): string {
   return `游戏记录-${now.getFullYear()}${month}${day}.json`
 }
 
-export default function SettingsView({ games, onImport, onToast }: SettingsViewProps) {
+export default function SettingsView({ games, tracker, onAutoTrackChange, onImport, onToast }: SettingsViewProps) {
   const [dataDir, setDataDir] = useState('')
   const [exportOpen, setExportOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
@@ -56,9 +59,56 @@ export default function SettingsView({ games, onImport, onToast }: SettingsViewP
     await window.api.openDataDir()
   }
 
+  const activeNames = games.filter((game) => tracker.activeGameIds.includes(game.id)).map((game) => game.name)
+  const todayRows = games
+    .map((game) => ({ id: game.id, name: game.name, minutes: tracker.todayMinutes[game.id] ?? 0 }))
+    .filter((row) => row.minutes > 0)
+    .sort((a, b) => b.minutes - a.minutes)
+
   return (
     <>
       <div className="settings">
+        <section className="panel">
+          <div className="panel-head">
+            <h3>自动计时</h3>
+            <span>{tracker.enabled ? '运行中' : '已关闭'}</span>
+          </div>
+          <p className="settings-text">
+            开启后程序每分钟扫描一次系统进程：只要游戏绑定的 exe 在运行（前台后台都算），就把 1 分钟记进该游戏当天的记录和累计时长。
+            关闭主窗口会停止计时，想持续记录就让窗口保持后台运行。
+          </p>
+          <div className="settings-actions">
+            <button
+              type="button"
+              className={tracker.enabled ? 'btn btn-primary' : 'btn'}
+              onClick={() => onAutoTrackChange(!tracker.enabled)}
+            >
+              {tracker.enabled ? '关闭自动计时' : '开启自动计时'}
+            </button>
+          </div>
+          {activeNames.length > 0 ? (
+            tracker.enabled ? (
+              <p className="settings-text today-active">正在游玩：{activeNames.join('、')}</p>
+            ) : (
+              <p className="settings-text today-warn">
+                检测到「{activeNames.join('、')}」正在运行，但自动计时已关闭，当前不会记录时长。
+              </p>
+            )
+          ) : null}
+          {todayRows.length > 0 ? (
+            <div className="today-list">
+              {todayRows.map((row) => (
+                <div className="today-row" key={row.id}>
+                  <span>{row.name}</span>
+                  <strong>{formatMinutes(row.minutes)}</strong>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="hint">今天还没有自动计时记录。先到记录的「编辑」里绑定游戏的 exe 名称。</p>
+          )}
+        </section>
+
         <section className="panel">
           <div className="panel-head">
             <h3>数据文件</h3>

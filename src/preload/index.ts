@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
-import type { AppData, DirectoryListing, FileKind } from '../shared/types'
+import type { AppData, DirectoryListing, FileKind, RunningProcess, TrackerState } from '../shared/types'
 
 const api = {
   loadData: (): Promise<AppData> => ipcRenderer.invoke('data:load'),
@@ -22,6 +22,23 @@ const api = {
     ipcRenderer.on('window:maximizeChanged', listener)
     return () => {
       ipcRenderer.removeListener('window:maximizeChanged', listener)
+    }
+  },
+  getTrackerState: (): Promise<TrackerState> => ipcRenderer.invoke('tracker:state'),
+  listRunningProcesses: (): Promise<RunningProcess[]> => ipcRenderer.invoke('tracker:processes'),
+  setAutoTrack: (enabled: boolean): Promise<TrackerState> => ipcRenderer.invoke('tracker:setEnabled', enabled),
+  onTrackerState: (callback: (state: TrackerState) => void) => {
+    const listener = (_event: IpcRendererEvent, state: TrackerState) => callback(state)
+    ipcRenderer.on('tracker:state', listener)
+    return () => {
+      ipcRenderer.removeListener('tracker:state', listener)
+    }
+  },
+  onTrackerDataChanged: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on('tracker:dataChanged', listener)
+    return () => {
+      ipcRenderer.removeListener('tracker:dataChanged', listener)
     }
   }
 }

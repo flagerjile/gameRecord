@@ -1,8 +1,14 @@
 import type { Game, GameStatus } from '@shared/types'
-import { coverSrc, formatDateRange, formatHours, formatRating } from '../lib/format'
+import { coverSrc, formatDateRange, formatHours, formatMinutes, formatRating } from '../lib/format'
 
 interface GameCardProps {
   game: Game
+  /** 今日自动计时分钟数 */
+  todayMinutes: number
+  /** 当前是否检测到进程在运行 */
+  playing: boolean
+  /** 自动计时总开关是否开启 */
+  tracking: boolean
   onEdit: () => void
   onDelete: () => void
 }
@@ -29,7 +35,7 @@ function gradientFor(name: string): string {
   return COVER_GRADIENTS[hash % COVER_GRADIENTS.length]
 }
 
-export default function GameCard({ game, onEdit, onDelete }: GameCardProps) {
+export default function GameCard({ game, todayMinutes, playing, tracking, onEdit, onDelete }: GameCardProps) {
   const initial = game.name.trim().slice(0, 1) || '?'
   const meta = [game.platform, game.tags.slice(0, 2).join(' · ')].filter(Boolean).join(' · ')
 
@@ -44,6 +50,11 @@ export default function GameCard({ game, onEdit, onDelete }: GameCardProps) {
           </div>
         )}
         <span className={`status-pill ${STATUS_CLASS[game.status]}`}>{game.status}</span>
+        {playing ? (
+          <span className={tracking ? 'playing-badge' : 'playing-badge idle'}>
+            {tracking ? '正在游玩' : '正在游玩 · 未计时'}
+          </span>
+        ) : null}
         <div className="card-actions">
           <button
             type="button"
@@ -79,7 +90,10 @@ export default function GameCard({ game, onEdit, onDelete }: GameCardProps) {
           </span>
           <span className="figure-hours">{formatHours(game.hours)} h</span>
         </div>
-        <div className="game-date">{formatDateRange(game.startDate, game.endDate)}</div>
+        <div className="game-date">
+          <span>{formatDateRange(game.startDate, game.endDate)}</span>
+          {todayMinutes > 0 ? <span className="today-tag">今日 {formatMinutes(todayMinutes)}</span> : null}
+        </div>
       </div>
     </article>
   )

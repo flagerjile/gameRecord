@@ -82,6 +82,38 @@ export const GAME_TAG_GROUPS = [
   }
 ]
 
+/** 按天聚合的自动计时记录 */
+export interface PlayLogEntry {
+  /** YYYY-MM-DD（本地日期） */
+  date: string
+  /** 当天进程在线累计的分钟数 */
+  minutes: number
+}
+
+export interface AppSettings {
+  /** 是否开启进程自动计时 */
+  autoTrack: boolean
+}
+
+/** 扫描到的运行中进程 */
+export interface RunningProcess {
+  /** 小写 exe 名，如 eldenring.exe */
+  name: string
+  /** 文件描述/显示名，如「艾尔登法环」，可能为空 */
+  description: string
+}
+
+/** 主进程定时扫描后同步给界面的实时状态 */
+export interface TrackerState {
+  enabled: boolean
+  /** 最近一次扫描时间，未扫描过为空字符串 */
+  lastScan: string
+  /** 当前正在运行的游戏 id */
+  activeGameIds: string[]
+  /** 今日各游戏的自动计时分钟数，key 为游戏 id */
+  todayMinutes: Record<string, number>
+}
+
 export interface Game {
   id: string
   name: string
@@ -99,6 +131,10 @@ export interface Game {
   /** 相对数据目录的封面路径，可为空 */
   cover: string
   note: string
+  /** 绑定的进程名，统一小写并带 .exe */
+  processNames: string[]
+  /** 自动计时明细，同一天只有一条 */
+  playLog: PlayLogEntry[]
   createdAt: string
   updatedAt: string
 }
@@ -106,6 +142,7 @@ export interface Game {
 export interface AppData {
   version: number
   games: Game[]
+  settings: AppSettings
 }
 
 export type FileKind = 'images' | 'json'

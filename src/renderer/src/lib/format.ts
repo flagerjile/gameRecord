@@ -11,6 +11,16 @@ export function formatHoursUnit(hours: number): string {
   return `${formatHours(hours)} 小时`
 }
 
+/** 分钟数展示：不足 1 小时显示分钟，超过则显示小时 + 分钟 */
+export function formatMinutes(minutes: number): string {
+  if (!Number.isFinite(minutes) || minutes <= 0) return '0 分钟'
+  const total = Math.round(minutes)
+  if (total < 60) return `${total} 分钟`
+  const hours = Math.floor(total / 60)
+  const rest = total % 60
+  return rest ? `${hours} 小时 ${rest} 分钟` : `${hours} 小时`
+}
+
 /** 从 YYYY-MM-DD 中取出年份 */
 export function yearOf(date: string): string {
   return date.slice(0, 4)

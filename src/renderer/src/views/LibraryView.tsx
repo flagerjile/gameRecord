@@ -1,17 +1,18 @@
 import { useMemo, useState } from 'react'
 import { GAME_STATUSES } from '@shared/types'
-import type { Game } from '@shared/types'
+import type { Game, TrackerState } from '@shared/types'
 import GameCard from '../components/GameCard'
 import { formatHours, formatMonthLabel, monthOf, sortGames, yearOf } from '../lib/format'
 
 interface LibraryViewProps {
   games: Game[]
+  tracker: TrackerState
   onEdit: (game: Game) => void
   onDelete: (id: string) => void
   onCreate: () => void
 }
 
-export default function LibraryView({ games, onEdit, onDelete, onCreate }: LibraryViewProps) {
+export default function LibraryView({ games, tracker, onEdit, onDelete, onCreate }: LibraryViewProps) {
   const [query, setQuery] = useState('')
   const [year, setYear] = useState('all')
   const [status, setStatus] = useState('all')
@@ -169,6 +170,9 @@ export default function LibraryView({ games, onEdit, onDelete, onCreate }: Libra
                   <GameCard
                     key={game.id}
                     game={game}
+                    todayMinutes={tracker.todayMinutes[game.id] ?? 0}
+                    playing={tracker.activeGameIds.includes(game.id)}
+                    tracking={tracker.enabled}
                     onEdit={() => onEdit(game)}
                     onDelete={() => onDelete(game.id)}
                   />
