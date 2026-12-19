@@ -1,0 +1,17 @@
+appId: com.gamerecord.app
+productName: 游戏记录
+directories:
+  output: release
+files:
+  - out/**
+  - package.json
+  - '!node_modules/**'
+asar: true
+compression: normal
+win:
+  target:
+    - portable
+  icon: build/icon.png
+  artifactName: GameRecord-${version}-portable.${ext}
+portable:
+  requestExecutionLevel: user
