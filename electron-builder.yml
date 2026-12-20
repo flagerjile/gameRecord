@@ -16,8 +16,14 @@ win:
   icon: build/icon.png
 nsis:
   artifactName: GameRecord-${version}-setup.${ext}
-  oneClick: true
+  oneClick: false
   perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 游戏记录
+  uninstallDisplayName: 游戏记录
 portable:
   artifactName: GameRecord-${version}-portable.${ext}
   requestExecutionLevel: user
