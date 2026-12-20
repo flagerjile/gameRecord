@@ -36,6 +36,9 @@ let trackerState: TrackerState = { enabled: false, lastScan: '', activeGameIds: 
 const HIDDEN_ARG = '--hidden'
 const launchedHidden = process.argv.includes(HIDDEN_ARG)
 
+// 部分老显卡或驱动在 GPU 合成下会整窗黑屏，统一改为软件渲染，保证界面一定能画出来
+app.disableHardwareAcceleration()
+
 // 只允许一个实例：重复双击时直接唤起已运行的窗口，避免重新启动整个程序
 if (!app.requestSingleInstanceLock()) {
   app.exit(0)
@@ -399,6 +402,13 @@ function registerMediaProtocol(): void {
   })
 }
 
+/** 记录启动与渲染异常，便于在复现不了的机器上定位黑屏原因 */
+function logStartup(message: string): void {
+  if (!dataDir) return
+  const line = `[${new Date().toISOString()}] ${message}\n`
+  void fs.appendFile(path.join(dataDir, 'startup.log'), line).catch(() => undefined)
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1200,
@@ -415,6 +425,16 @@ function createWindow(): void {
       sandbox: false,
       contextIsolation: true
     }
+  })
+
+  mainWindow.webContents.on('did-fail-load', (_event, code, description, url) => {
+    logStartup(`did-fail-load ${code} ${description} ${url}`)
+  })
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    logStartup(`render-process-gone ${details.reason} exit=${details.exitCode}`)
+  })
+  mainWindow.webContents.on('preload-error', (_event, preloadPath, error) => {
+    logStartup(`preload-error ${preloadPath} ${error?.stack || error}`)
   })
 
   // 开机自启时静默启动，不弹主窗口
@@ -635,6 +655,9 @@ app.whenReady().then(async () => {
   app.setAppUserModelId('com.gamerecord.app')
   // 固定目录，避免开发版和安装/便携版因 productName 不同而读取不同数据
   dataDir = path.join(app.getPath('appData'), 'game-record')
+  logStartup(
+    `start app=${app.getVersion()} electron=${process.versions.electron} os=${process.getSystemVersion()} render=software`
+  )
   await ensureDirs()
   const initial = await readData()
   trackerState = {

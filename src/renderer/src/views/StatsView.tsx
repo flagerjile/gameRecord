@@ -17,7 +17,11 @@ const TOOLTIP_STYLE = {
   textStyle: { color: '#e8ecf4', fontSize: 12 }
 }
 
-const AXIS_LABEL = { color: '#8b93a7', fontSize: 11 }
+const AXIS_LABEL = {
+  color: '#8b93a7',
+  fontSize: 11.5,
+  fontFamily: '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif'
+}
 
 export default function StatsView({ games }: StatsViewProps) {
   const years = useMemo(() => {
@@ -77,16 +81,17 @@ export default function StatsView({ games }: StatsViewProps) {
     return {
       backgroundColor: 'transparent',
       color: ['#7c5cff', '#22d3ee'],
-      grid: { left: 46, right: 42, top: 40, bottom: 28 },
+      grid: { left: 46, right: 30, top: 38, bottom: 28 },
       tooltip: { trigger: 'axis', ...TOOLTIP_STYLE },
       legend: {
         data: ['时长', '款数'],
         top: 0,
-        right: 0,
+        right: 2,
         itemWidth: 10,
         itemHeight: 10,
+        itemGap: 14,
         icon: 'roundRect',
-        textStyle: { color: '#99a2b5', fontSize: 12 }
+        textStyle: { color: '#99a2b5', fontSize: 11.5 }
       },
       xAxis: {
         type: 'category',
@@ -98,15 +103,12 @@ export default function StatsView({ games }: StatsViewProps) {
       yAxis: [
         {
           type: 'value',
-          name: '小时',
-          nameTextStyle: { color: '#6b7488', fontSize: 11 },
           axisLabel: AXIS_LABEL,
           splitLine: { lineStyle: { color: '#1c2130' } }
         },
         {
           type: 'value',
-          name: '款',
-          nameTextStyle: { color: '#6b7488', fontSize: 11 },
+          minInterval: 1,
           axisLabel: AXIS_LABEL,
           splitLine: { show: false }
         }
@@ -280,7 +282,7 @@ export default function StatsView({ games }: StatsViewProps) {
         <section className="panel wide">
           <div className="panel-head">
             <h3>{selected === 'all' ? '年度时长分布' : `${selected} 年月度分布`}</h3>
-            <span>柱状为时长，折线为款数</span>
+            <span>柱状为时长（小时） · 折线为款数</span>
           </div>
           <EChart option={timelineOption} height={280} />
         </section>

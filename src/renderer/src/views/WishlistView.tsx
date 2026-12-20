@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { GAME_PRIORITIES, PRIORITY_WEIGHT } from '@shared/types'
-import type { Game } from '@shared/types'
+import type { Game, GamePriority } from '@shared/types'
 import { coverSrc, formatDateLabel } from '../lib/format'
 
 interface WishlistViewProps {
@@ -18,6 +18,8 @@ const COVER_GRADIENTS = [
   'linear-gradient(160deg, #23331f 0%, #101510 100%)',
   'linear-gradient(160deg, #3b2a18 0%, #17110b 100%)'
 ]
+
+const PRIORITY_CLASS: Record<GamePriority, string> = { 高: 'high', 中: 'medium', 低: 'low' }
 
 function gradientFor(name: string): string {
   let hash = 0
@@ -64,28 +66,30 @@ export default function WishlistView({ games, onAdd, onStartPlay, onEdit, onDele
 
   return (
     <div className="wishlist">
-      <div className="chip-row">
-        <button
-          type="button"
-          className={filterPriority === 'all' ? 'chip active' : 'chip'}
-          onClick={() => setFilterPriority('all')}
-        >
-          全部 <span className="chip-count">{counts.all}</span>
-        </button>
-        {GAME_PRIORITIES.map((p) => (
+      <div className="wishlist-head">
+        <div className="chip-row">
           <button
-            key={p}
             type="button"
-            className={filterPriority === p ? 'chip active' : 'chip'}
-            onClick={() => setFilterPriority(p)}
+            className={filterPriority === 'all' ? 'chip active' : 'chip'}
+            onClick={() => setFilterPriority('all')}
           >
-            {p}优先 <span className="chip-count">{counts[p] ?? 0}</span>
+            全部 <span className="chip-count">{counts.all}</span>
           </button>
-        ))}
-      </div>
+          {GAME_PRIORITIES.map((p) => (
+            <button
+              key={p}
+              type="button"
+              className={filterPriority === p ? 'chip active' : 'chip'}
+              onClick={() => setFilterPriority(p)}
+            >
+              {p}优先 <span className="chip-count">{counts[p] ?? 0}</span>
+            </button>
+          ))}
+        </div>
 
-      <div className="list-summary">
-        共 <strong>{wishlist.length}</strong> 款待玩游戏
+        <div className="list-summary">
+          共 <strong>{wishlist.length}</strong> 款待玩游戏
+        </div>
       </div>
 
       {wishlist.length === 0 ? (
@@ -106,7 +110,7 @@ export default function WishlistView({ games, onAdd, onStartPlay, onEdit, onDele
                       <span>{initial}</span>
                     </div>
                   )}
-                  <span className={`priority-pill priority-${game.priority}`}>{game.priority}优先</span>
+                  <span className={`priority-pill priority-${PRIORITY_CLASS[game.priority]}`}>{game.priority}优先</span>
                 </div>
 
                 <div className="game-body">
