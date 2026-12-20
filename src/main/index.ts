@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, net, protocol, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, net, protocol, shell, Tray } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync, promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -13,6 +13,7 @@ import type {
   RunningProcess,
   TrackerState
 } from '../shared/types'
+import { commitCoverPreview, pruneCoverCache, searchSteamCovers, searchSteamCoversByAppId } from './coverSearch'
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'])
 
@@ -25,9 +26,22 @@ const TRACK_INTERVAL_MS = 60_000
 
 let dataDir = ''
 let mainWindow: BrowserWindow | null = null
+let tray: Tray | null = null
+let quitting = false
 let trackerTimer: NodeJS.Timeout | null = null
 let trackerScanning = false
 let trackerState: TrackerState = { enabled: false, lastScan: '', activeGameIds: [], todayMinutes: {} }
+
+/** 开机自启时附带的启动参数，识别后静默启动到托盘 */
+const HIDDEN_ARG = '--hidden'
+const launchedHidden = process.argv.includes(HIDDEN_ARG)
+
+// 只允许一个实例：重复双击时直接唤起已运行的窗口，避免重新启动整个程序
+if (!app.requestSingleInstanceLock()) {
+  app.exit(0)
+} else {
+  app.on('second-instance', () => showMainWindow())
+}
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -36,7 +50,7 @@ protocol.registerSchemesAsPrivileged([
   }
 ])
 
-const emptyData = (): AppData => ({ version: 1, games: [], settings: { autoTrack: false } })
+const emptyData = (): AppData => ({ version: 1, games: [], settings: { autoTrack: false, autoLaunch: false } })
 
 function str(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback
@@ -90,6 +104,7 @@ function sanitizeGame(raw: Partial<Game>): Game | null {
     cover: str(raw.cover),
     note: str(raw.note),
     processNames,
+    priority: ['高', '中', '低'].includes(str(raw.priority)) ? (str(raw.priority) as Game['priority']) : '中',
     playLog: sanitizePlayLog(raw.playLog),
     createdAt: str(raw.createdAt, new Date().toISOString()),
     updatedAt: str(raw.updatedAt, new Date().toISOString())
@@ -105,7 +120,10 @@ function normalize(raw: unknown): AppData {
   return {
     version: 1,
     games: parsed,
-    settings: { autoTrack: source?.settings?.autoTrack === true }
+    settings: {
+      autoTrack: source?.settings?.autoTrack === true,
+      autoLaunch: source?.settings?.autoLaunch === true
+    }
   }
 }
 
@@ -271,8 +289,12 @@ async function mergeWithDisk(payload: unknown): Promise<AppData> {
       else mine.minutes = Math.max(mine.minutes, entry.minutes)
     }
   }
-  // 自动计时开关只由主进程维护，避免界面用旧快照把它关掉
-  incoming.settings = { ...incoming.settings, autoTrack: current.settings.autoTrack }
+  // 自动计时与开机自启开关只由主进程维护，避免界面用旧快照覆盖
+  incoming.settings = {
+    ...incoming.settings,
+    autoTrack: current.settings.autoTrack,
+    autoLaunch: current.settings.autoLaunch
+  }
   return incoming
 }
 
@@ -395,9 +417,18 @@ function createWindow(): void {
     }
   })
 
-  mainWindow.on('ready-to-show', () => mainWindow?.show())
+  // 开机自启时静默启动，不弹主窗口
+  mainWindow.on('ready-to-show', () => {
+    if (!launchedHidden) mainWindow?.show()
+  })
   mainWindow.on('maximize', () => mainWindow?.webContents.send('window:maximizeChanged', true))
   mainWindow.on('unmaximize', () => mainWindow?.webContents.send('window:maximizeChanged', false))
+  // 关闭按钮不退出程序，而是隐藏到系统托盘，让后台计时继续运行
+  mainWindow.on('close', (event) => {
+    if (quitting) return
+    event.preventDefault()
+    mainWindow?.hide()
+  })
   mainWindow.on('closed', () => {
     mainWindow = null
   })
@@ -407,6 +438,56 @@ function createWindow(): void {
     mainWindow.loadURL(devUrl)
   } else {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+  }
+}
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function resolveIconPath(): string {
+  // 打包后 build/icon.png 会被打进 asar，开发时位于项目根目录
+  return path.join(app.getAppPath(), 'build', 'icon.png')
+}
+
+function createTray(): void {
+  if (tray) return
+  const iconPath = resolveIconPath()
+  if (!existsSync(iconPath)) {
+    console.warn('[tray] icon not found:', iconPath)
+    return
+  }
+  try {
+    const icon = nativeImage.createFromPath(iconPath)
+    tray = new Tray(icon)
+    tray.setToolTip('游戏记录')
+    const menu = Menu.buildFromTemplate([
+      { label: '显示主窗口', click: showMainWindow },
+      { type: 'separator' },
+      { label: '退出游戏记录', click: () => app.quit() }
+    ])
+    tray.setContextMenu(menu)
+    tray.on('click', showMainWindow)
+  } catch (error) {
+    console.warn('[tray] create failed:', error)
+  }
+}
+
+/** 应用开机自启动，静默启动到托盘；关闭时清除注册表项 */
+function applyAutoLaunch(enable: boolean): void {
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: enable,
+      args: enable ? [HIDDEN_ARG] : []
+    })
+  } catch (error) {
+    console.warn('[autostart] failed:', error)
   }
 }
 
@@ -451,6 +532,26 @@ function registerIpc(): void {
     return true
   })
 
+  ipcMain.handle('system:autoLaunch', async () => {
+    const data = await readData()
+    return {
+      enabled: data.settings.autoLaunch,
+      system: app.getLoginItemSettings().openAtLogin
+    }
+  })
+
+  ipcMain.handle('system:setAutoLaunch', async (_event, value: unknown) => {
+    const enable = Boolean(value)
+    const data = await readData()
+    data.settings = { ...data.settings, autoLaunch: enable }
+    await writeData(data)
+    applyAutoLaunch(enable)
+    return {
+      enabled: enable,
+      system: app.getLoginItemSettings().openAtLogin
+    }
+  })
+
   ipcMain.handle('tracker:state', () => trackerState)
 
   ipcMain.handle('tracker:processes', async () => scanRunningProcesses())
@@ -476,6 +577,22 @@ function registerIpc(): void {
     await ensureDirs()
     await fs.copyFile(source, path.join(dataDir, COVERS_DIR, fileName))
     return `${COVERS_DIR}/${fileName}`
+  })
+
+  ipcMain.handle('cover:search', async (_event, keyword: unknown) => {
+    const term = str(keyword).trim()
+    if (!term) throw new Error('请输入游戏名')
+    return searchSteamCovers(term, dataDir)
+  })
+
+  ipcMain.handle('cover:searchByAppId', async (_event, appId: unknown) => {
+    const raw = str(appId).trim()
+    if (!raw) throw new Error('请输入 Steam App ID')
+    return searchSteamCoversByAppId(raw, dataDir)
+  })
+
+  ipcMain.handle('cover:commitPreview', async (_event, preview: unknown) => {
+    return commitCoverPreview(dataDir, preview)
   })
 
   ipcMain.handle('data:export', async (_event, payload: { directory?: unknown; fileName?: unknown }) => {
@@ -519,7 +636,6 @@ app.whenReady().then(async () => {
   // 固定目录，避免开发版和安装/便携版因 productName 不同而读取不同数据
   dataDir = path.join(app.getPath('appData'), 'game-record')
   await ensureDirs()
-  await dailyBackup()
   const initial = await readData()
   trackerState = {
     enabled: initial.settings.autoTrack,
@@ -530,16 +646,27 @@ app.whenReady().then(async () => {
   registerMediaProtocol()
   registerIpc()
   createWindow()
+  createTray()
+  applyAutoLaunch(initial.settings.autoLaunch)
 
-  // 启动后始终轮询进程，开关只决定是否累加时长
+  // 备份、缓存清理和首次进程扫描不阻塞窗口出现，启动更快
+  void dailyBackup()
+  void pruneCoverCache(dataDir)
   startTracker()
-  void trackerTick()
+  setTimeout(() => void trackerTick(), 1500)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    else showMainWindow()
   })
 })
 
+// 真正退出时放行 close 事件
+app.on('before-quit', () => {
+  quitting = true
+})
+
+// 窗口全部关闭后不再自动退出，程序继续在托盘后台运行
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
+  // 什么都不做：进程保留在系统托盘
 })

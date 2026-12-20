@@ -1,6 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
-import type { AppData, DirectoryListing, FileKind, RunningProcess, TrackerState } from '../shared/types'
+import type {
+  AppData,
+  CoverCandidate,
+  DirectoryListing,
+  FileKind,
+  RunningProcess,
+  TrackerState
+} from '../shared/types'
 
 const api = {
   loadData: (): Promise<AppData> => ipcRenderer.invoke('data:load'),
@@ -10,6 +17,11 @@ const api = {
   listDirectory: (directoryPath: string | undefined, kind: FileKind): Promise<DirectoryListing> =>
     ipcRenderer.invoke('fs:listDirectory', directoryPath, kind),
   pickCover: (sourcePath: string): Promise<string> => ipcRenderer.invoke('cover:pick', sourcePath),
+  searchCovers: (keyword: string): Promise<CoverCandidate[]> => ipcRenderer.invoke('cover:search', keyword),
+  searchCoversByAppId: (appId: string): Promise<CoverCandidate[]> =>
+    ipcRenderer.invoke('cover:searchByAppId', appId),
+  commitCoverPreview: (preview: string): Promise<string> =>
+    ipcRenderer.invoke('cover:commitPreview', preview),
   exportData: (directory: string, fileName: string): Promise<string> =>
     ipcRenderer.invoke('data:export', { directory, fileName }),
   importData: (filePath: string): Promise<AppData> => ipcRenderer.invoke('data:import', filePath),
@@ -27,6 +39,9 @@ const api = {
   getTrackerState: (): Promise<TrackerState> => ipcRenderer.invoke('tracker:state'),
   listRunningProcesses: (): Promise<RunningProcess[]> => ipcRenderer.invoke('tracker:processes'),
   setAutoTrack: (enabled: boolean): Promise<TrackerState> => ipcRenderer.invoke('tracker:setEnabled', enabled),
+  getAutoLaunch: (): Promise<{ enabled: boolean; system: boolean }> => ipcRenderer.invoke('system:autoLaunch'),
+  setAutoLaunch: (enabled: boolean): Promise<{ enabled: boolean; system: boolean }> =>
+    ipcRenderer.invoke('system:setAutoLaunch', enabled),
   onTrackerState: (callback: (state: TrackerState) => void) => {
     const listener = (_event: IpcRendererEvent, state: TrackerState) => callback(state)
     ipcRenderer.on('tracker:state', listener)

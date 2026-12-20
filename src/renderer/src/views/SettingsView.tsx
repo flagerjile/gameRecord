@@ -25,9 +25,11 @@ export default function SettingsView({ games, tracker, onAutoTrackChange, onImpo
   const [importOpen, setImportOpen] = useState(false)
   const [pendingImportPath, setPendingImportPath] = useState('')
   const [importing, setImporting] = useState(false)
+  const [autoLaunch, setAutoLaunch] = useState(false)
 
   useEffect(() => {
     window.api.getDataDir().then(setDataDir)
+    window.api.getAutoLaunch().then((state) => setAutoLaunch(state.enabled))
   }, [])
 
   const handleExport = async (selection: FileSelection) => {
@@ -107,6 +109,36 @@ export default function SettingsView({ games, tracker, onAutoTrackChange, onImpo
           ) : (
             <p className="hint">今天还没有自动计时记录。先到记录的「编辑」里绑定游戏的 exe 名称。</p>
           )}
+        </section>
+
+        <section className="panel">
+          <div className="panel-head">
+            <h3>后台运行与开机自启</h3>
+            <span>{autoLaunch ? '已开启' : '已关闭'}</span>
+          </div>
+          <p className="settings-text">
+            点击窗口右上角的关闭按钮时，程序不会退出，而是缩到系统托盘继续在后台运行（自动计时不会中断）。从托盘图标的右键菜单可以显示主窗口或彻底退出。
+          </p>
+          <div className="settings-actions">
+            <button
+              type="button"
+              className={autoLaunch ? 'btn btn-primary' : 'btn'}
+              onClick={async () => {
+                try {
+                  const next = await window.api.setAutoLaunch(!autoLaunch)
+                  setAutoLaunch(next.enabled)
+                  onToast(next.enabled ? '开机自启已开启' : '开机自启已关闭')
+                } catch {
+                  onToast('切换开机自启失败')
+                }
+              }}
+            >
+              {autoLaunch ? '关闭开机自启' : '开启开机自启'}
+            </button>
+          </div>
+          <p className="hint">
+            开启后登录系统会自动静默启动到托盘（不弹出窗口）。便携版请把 exe 放在固定位置不要移动，否则自启项可能失效。
+          </p>
         </section>
 
         <section className="panel">

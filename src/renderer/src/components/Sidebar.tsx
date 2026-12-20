@@ -10,6 +10,7 @@ interface SidebarProps {
 
 const NAV_ITEMS: { key: ViewKey; label: string; icon: string; hint: string }[] = [
   { key: 'library', label: '记录库', icon: '▤', hint: '按年月浏览' },
+  { key: 'wishlist', label: '待游玩清单', icon: '☆', hint: '想玩的游戏' },
   { key: 'stats', label: '年度看板', icon: '◈', hint: '统计与趋势' },
   { key: 'settings', label: '设置', icon: '⚙', hint: '数据与备份' }
 ]

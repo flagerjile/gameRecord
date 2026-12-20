@@ -5,13 +5,19 @@ directories:
 files:
   - out/**
   - package.json
+  - build/icon.png
   - '!node_modules/**'
 asar: true
 compression: normal
 win:
   target:
+    - nsis
     - portable
   icon: build/icon.png
-  artifactName: GameRecord-${version}-portable.${ext}
+nsis:
+  artifactName: GameRecord-${version}-setup.${ext}
+  oneClick: true
+  perMachine: false
 portable:
+  artifactName: GameRecord-${version}-portable.${ext}
   requestExecutionLevel: user

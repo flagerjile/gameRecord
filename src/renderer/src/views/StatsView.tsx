@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import * as echarts from 'echarts'
 import type { EChartsOption } from 'echarts'
 import type { Game } from '@shared/types'
 import EChart from '../components/EChart'
@@ -120,10 +119,17 @@ export default function StatsView({ games }: StatsViewProps) {
           barMaxWidth: 26,
           itemStyle: {
             borderRadius: [6, 6, 0, 0],
-            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-              { offset: 0, color: '#9b7bff' },
-              { offset: 1, color: '#4526c9' }
-            ])
+            color: {
+              type: 'linear',
+              x: 0,
+              y: 0,
+              x2: 0,
+              y2: 1,
+              colorStops: [
+                { offset: 0, color: '#9b7bff' },
+                { offset: 1, color: '#4526c9' }
+              ]
+            }
           }
         },
         {

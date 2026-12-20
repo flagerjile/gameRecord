@@ -2,6 +2,14 @@ export type GameStatus = '想玩' | '在玩' | '已通关' | '搁置' | '弃坑'
 
 export const GAME_STATUSES: GameStatus[] = ['想玩', '在玩', '已通关', '搁置', '弃坑']
 
+/** 想玩优先级，用于待游玩清单排序 */
+export type GamePriority = '高' | '中' | '低'
+
+export const GAME_PRIORITIES: GamePriority[] = ['高', '中', '低']
+
+/** 优先级排序权重，数值越大越靠前 */
+export const PRIORITY_WEIGHT: Record<GamePriority, number> = { 高: 3, 中: 2, 低: 1 }
+
 export const PLATFORM_OPTIONS = [
   'PC',
   'Steam Deck',
@@ -93,6 +101,8 @@ export interface PlayLogEntry {
 export interface AppSettings {
   /** 是否开启进程自动计时 */
   autoTrack: boolean
+  /** 是否开机自启动（静默启动到系统托盘） */
+  autoLaunch: boolean
 }
 
 /** 扫描到的运行中进程 */
@@ -101,6 +111,23 @@ export interface RunningProcess {
   name: string
   /** 文件描述/显示名，如「艾尔登法环」，可能为空 */
   description: string
+}
+
+/** 在线找封面的图源 */
+export type CoverSource = 'steam'
+
+/** 在线搜索到的一张候选封面，preview 是缓存图的相对路径 */
+export interface CoverCandidate {
+  id: string
+  source: CoverSource
+  /** 图源里匹配到的游戏名，可能与用户填写的关键字不同 */
+  gameName: string
+  /** 图片规格，例如「竖版封面」 */
+  label: string
+  /** 相对数据目录的缓存图片路径 */
+  preview: string
+  width: number
+  height: number
 }
 
 /** 主进程定时扫描后同步给界面的实时状态 */
@@ -133,6 +160,8 @@ export interface Game {
   note: string
   /** 绑定的进程名，统一小写并带 .exe */
   processNames: string[]
+  /** 想玩优先级，仅在待游玩清单中用于排序 */
+  priority: GamePriority
   /** 自动计时明细，同一天只有一条 */
   playLog: PlayLogEntry[]
   createdAt: string

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent } from 'react'
-import { GAME_STATUSES, GAME_TAG_GROUPS, PLATFORM_OPTIONS } from '@shared/types'
-import type { FileSelection, Game, GameStatus, RunningProcess } from '@shared/types'
+import { GAME_PRIORITIES, GAME_STATUSES, GAME_TAG_GROUPS, PLATFORM_OPTIONS } from '@shared/types'
+import type { FileSelection, Game, GamePriority, GameStatus, RunningProcess } from '@shared/types'
 import { coverSrc, todayString } from '../lib/format'
 import FileDialog from './FileDialog'
+import CoverFinder from './CoverFinder'
 
 interface GameFormProps {
   initial: Game | null
@@ -39,8 +40,10 @@ export default function GameForm({ initial, onCancel, onSubmit, onDelete }: Game
   const [tagsText, setTagsText] = useState(initial?.tags.join('，') ?? '')
   const [tagQuery, setTagQuery] = useState('')
   const [note, setNote] = useState(initial?.note ?? '')
+  const [priority, setPriority] = useState<GamePriority>(initial?.priority ?? '中')
   const [cover, setCover] = useState(initial?.cover ?? '')
   const [coverPickerOpen, setCoverPickerOpen] = useState(false)
+  const [coverFinderOpen, setCoverFinderOpen] = useState(false)
   const [processNames, setProcessNames] = useState<string[]>(initial?.processNames ?? [])
   const [processInput, setProcessInput] = useState('')
   const [processPickerOpen, setProcessPickerOpen] = useState(false)
@@ -175,6 +178,7 @@ export default function GameForm({ initial, onCancel, onSubmit, onDelete }: Game
       cover,
       note: note.trim(),
       processNames,
+      priority,
       playLog: initial?.playLog ?? [],
       createdAt: initial?.createdAt ?? now,
       updatedAt: now
@@ -205,6 +209,9 @@ export default function GameForm({ initial, onCancel, onSubmit, onDelete }: Game
             <div className="cover-preview">
               {cover ? <img src={coverSrc(cover)} alt="封面预览" /> : <span>无封面</span>}
             </div>
+            <button type="button" className="btn btn-sm" onClick={() => setCoverFinderOpen(true)}>
+              在线找图
+            </button>
             <button type="button" className="btn btn-sm" onClick={() => setCoverPickerOpen(true)}>
               选择图片
             </button>
@@ -367,6 +374,25 @@ export default function GameForm({ initial, onCancel, onSubmit, onDelete }: Game
                     type="button"
                     className={status === item ? 'seg active' : 'seg'}
                     onClick={() => setStatus(item)}
+                  >
+                    {item}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field">
+              <span className="field-label">
+                优先级
+                <span className="field-meta">用于待游玩清单排序</span>
+              </span>
+              <div className="segmented">
+                {GAME_PRIORITIES.map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    className={priority === item ? 'seg active' : 'seg'}
+                    onClick={() => setPriority(item)}
                   >
                     {item}
                   </button>
@@ -570,6 +596,17 @@ export default function GameForm({ initial, onCancel, onSubmit, onDelete }: Game
           confirmText="使用这张图片"
           onCancel={() => setCoverPickerOpen(false)}
           onConfirm={handleCoverSelected}
+        />
+      ) : null}
+
+      {coverFinderOpen ? (
+        <CoverFinder
+          initialName={name}
+          onCancel={() => setCoverFinderOpen(false)}
+          onSelect={(picked) => {
+            setCover(picked)
+            setCoverFinderOpen(false)
+          }}
         />
       ) : null}
     </>
